@@ -15,7 +15,9 @@ use std::thread::JoinHandle;
 use glib::g_warning;
 
 mod client;
+pub mod jetson;
 use client::Client;
+use jetson::{Jetson, JetsonReadings};
 
 pub use magpie_types::cpu::Cpu;
 pub use magpie_types::disks::Disk;
@@ -113,6 +115,34 @@ pub struct Readings {
     pub disks: Vec<Disk>,
     pub connections: HashMap<String, Connection>,
     pub gpus: HashMap<String, Gpu>,
+    /// On an NVIDIA Jetson: its board power and chip temperatures.
+    pub jetson: Option<JetsonReadings>,
+}
+
+/// The id of the Jetson's built-in GPU among `Readings::gpus`.
+const JETSON_GPU: &str = "jetson-gpu";
+
+/// Fill in what the engine cannot read on a Jetson: its built-in GPU (only
+/// when the engine found no GPU, so nothing shows twice) and the CPU
+/// temperature.
+fn add_jetson(readings: &mut Readings, jetson: JetsonReadings) {
+    if readings.cpu.temperature_celsius.is_none() {
+        readings.cpu.temperature_celsius = jetson.cpu_temp;
+    }
+    if readings.gpus.is_empty() && (jetson.gpu_load.is_some() || jetson.gpu_temp.is_some()) {
+        readings.gpus.insert(
+            JETSON_GPU.to_owned(),
+            Gpu {
+                id: JETSON_GPU.to_owned(),
+                device_name: Some(jetson::gpu_name(&jetson.model)),
+                vendor_id: 0x10de,
+                utilization_percent: jetson.gpu_load,
+                temperature_c: jetson.gpu_temp,
+                ..Default::default()
+            },
+        );
+    }
+    readings.jetson = Some(jetson);
 }
 
 enum Command {
@@ -136,14 +166,15 @@ impl Engine {
             .spawn(move || {
                 let client = Client::new();
                 client.start();
+                let jetson = Jetson::detect();
 
                 // Prime the engine's rate counters; the very first request has
                 // no baseline to compute speeds against.
-                let _ = Self::gather(&client);
+                let _ = Self::gather(&client, None);
 
                 let mut static_info_sent = false;
                 while let Ok(Command::Sample) = receiver.recv() {
-                    let mut readings = Self::gather(&client);
+                    let mut readings = Self::gather(&client, jetson.as_ref());
                     if !static_info_sent {
                         readings.memory_devices = Some(client.memory_devices());
                         static_info_sent = true;
@@ -169,15 +200,20 @@ impl Engine {
         }
     }
 
-    fn gather(client: &Client) -> Readings {
-        Readings {
+    fn gather(client: &Client, jetson: Option<&Jetson>) -> Readings {
+        let mut readings = Readings {
             cpu: client.cpu(),
             memory: client.memory(),
             memory_devices: None,
             disks: client.disks(),
             connections: client.connections(),
             gpus: client.gpus(),
+            jetson: None,
+        };
+        if let Some(jetson) = jetson {
+            add_jetson(&mut readings, jetson.read());
         }
+        readings
     }
 }
 
@@ -224,7 +260,50 @@ mod tests {
             disks: Vec::new(),
             connections: HashMap::new(),
             gpus: gpus.into_iter().map(|g| (g.id.clone(), g)).collect(),
+            jetson: None,
         }
+    }
+
+    fn orin() -> JetsonReadings {
+        JetsonReadings {
+            model: "NVIDIA Jetson Orin NX Engineering Reference Developer Kit".into(),
+            gpu_load: Some(67.1),
+            gpu_temp: Some(74.8),
+            cpu_temp: Some(74.5),
+            chip_temp: Some(74.7),
+            board_watts: Some(23.7),
+            rails: vec![("VDD_SOC".into(), 5.1)],
+        }
+    }
+
+    #[test]
+    fn a_jetson_gets_its_gpu_and_cpu_temperature() {
+        let mut r = readings(20.0, Vec::new());
+        add_jetson(&mut r, orin());
+        let gpu = &r.gpus[JETSON_GPU];
+        assert_eq!(gpu.device_name.as_deref(), Some("NVIDIA Orin"));
+        assert_eq!(
+            (gpu.utilization_percent, gpu.temperature_c),
+            (Some(67.1), Some(74.8))
+        );
+        assert_eq!(r.cpu.temperature_celsius, Some(74.5));
+        // So the hub's Network tab gets them too.
+        let load = node_load(&r);
+        assert_eq!(
+            (load.gpu, load.gpu_temp, load.cpu_temp),
+            (Some(67.1), Some(74.8), Some(74.5))
+        );
+        assert_eq!(r.jetson.as_ref().unwrap().board_watts, Some(23.7));
+    }
+
+    #[test]
+    fn the_engine_readings_come_first() {
+        let mut r = readings(20.0, vec![gpu("a", 0x10de, Some(10.0))]);
+        r.cpu.temperature_celsius = Some(50.0);
+        add_jetson(&mut r, orin());
+        assert_eq!(r.gpus.len(), 1);
+        assert!(r.gpus.contains_key("a"));
+        assert_eq!(r.cpu.temperature_celsius, Some(50.0));
     }
 
     #[test]

@@ -9,10 +9,11 @@
 #   tools/install-nodes.sh --remove 192.168.1.227      # undo
 #
 # For each node it checks that this computer can log in with its SSH key and
-# that the node runs the same OS release, copies sysmo-reporter and the
-# sensor engine to ~/.local on the node, adds a line to the node's crontab
-# that starts the reporter at boot (and again if it ever stops), and starts
-# it now. The nodes need no sudo, compilers or internet access.
+# that the node runs the same OS release on the same kind of processor,
+# copies sysmo-reporter and the sensor engine to ~/.local on the node, adds a
+# line to the node's crontab that starts the reporter at boot (and again if
+# it ever stops), and starts it now. The nodes need no sudo, compilers or
+# internet access.
 #
 # A computer whose SysMo desktop app already reports (holds the Network
 # tab's UDP port) is skipped, and a node reporter found there anyway is taken
@@ -117,13 +118,15 @@ fi
 EOF
 }
 
-# Prints the node's release, e.g. "Ubuntu 24.04", then "app-reports" when a
+# Prints the node's release, e.g. "Ubuntu 24.04", its processor type, e.g.
+# "x86_64" or "aarch64" (a Jetson), then "app-reports" when a
 # running SysMo desktop app already holds the Network tab's UDP port 47917
 # (hex BB2D): the kernel's socket table names the socket, and the app's open
 # files show whether it is the app's.
 probe_script() {
     cat <<'EOF'
 . /etc/os-release && echo "$NAME $VERSION_ID"
+uname -m
 inodes=$(awk '$2 ~ /:BB2D$/ { print $10 }' /proc/net/udp /proc/net/udp6 2>/dev/null)
 for pid in $(pgrep -x sysmo); do
     for inode in $inodes; do
@@ -150,12 +153,18 @@ install_node() {
         return
     fi
     # Copy nothing where the desktop app already reports.
-    if [ "$(printf '%s\n' "$info" | sed -n 2p)" = app-reports ]; then
+    if [ "$(printf '%s\n' "$info" | sed -n 3p)" = app-reports ]; then
         node_script | $SSH "$host" 'sh -s skip'
         return
     fi
     if [ "$there" != "$here" ]; then
         echo "runs $there, this computer runs $here: not installed"
+        return 1
+    fi
+    # This computer's build only runs on the same kind of processor.
+    arch=$(printf '%s\n' "$info" | sed -n 2p)
+    if [ "$arch" != "$(uname -m)" ]; then
+        echo "has an $arch processor, this computer $(uname -m): not installed (build SysMo on it instead)"
         return 1
     fi
     if ! {

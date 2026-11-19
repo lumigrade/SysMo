@@ -33,6 +33,9 @@ away, and rebuilds the one page worth having.
 * **DeepCool AK700 DIGITAL** (and coolers sharing its display protocol) —
   SysMo feeds the cooler's display and can hold each fan at its own fixed
   speed; see [DeepCool cooler and fans](#deepcool-cooler-and-fans)
+* **NVIDIA Jetson** (Orin and others running Ubuntu 24.04) — ring gauges for
+  the chip's temperature, the board's power, NVMe and network speed, the
+  built-in GPU and a power graph; see [NVIDIA Jetson](#nvidia-jetson)
 * **Network tab** — every SysMo on your local network with its live CPU and
   GPU load, green while it works and red while it idles; see
   [Network tab](#network-tab)
@@ -257,7 +260,8 @@ Use `user@address` when the node's user name differs. For each node it:
 
 1. logs in with this computer's SSH key (set one up with
    `ssh-copy-id user@address` if `ssh address` asks for a password);
-2. checks the node runs the same Ubuntu release as this computer;
+2. checks the node runs the same Ubuntu release, on the same kind of
+   processor, as this computer;
 3. copies the reporter and engine to `~/.local` on the node;
 4. adds a line to the node's crontab that starts the reporter at boot and
    restarts it if it ever stops, then starts it now.
@@ -279,6 +283,33 @@ skipped, and a node reporter found there anyway is taken off. Where it does
 not (the app is stopped, or too old to report), the node reporter goes on as
 usual and the app is left alone. The engine files a desktop app shares are
 never deleted, with or without `--remove`.
+
+## NVIDIA Jetson
+
+On a Jetson (tested on an Orin NX 16GB with Ubuntu 24.04, JetPack 7), SysMo
+reads the board's own sensors and adds:
+
+* **Four ring gauges** at the top:
+  * **Chip** — the hottest point inside the chip (its junction temperature),
+    green, then yellow above 80 °C and red above 86 °C;
+  * **Board** — the power the whole module draws, out of 40 W (80 W on an
+    AGX);
+  * **NVMe** and **Network** — an outer ring for reading or receiving and an
+    inner one for writing or sending, each filled against the busiest second
+    of the last minute. The middle shows the busier direction's speed.
+* **GPU** — the built-in GPU's load and temperature. It shares the main
+  memory, so there is no VRAM figure.
+* **Power** — a graph in watts of the whole board and its two main rails
+  (CPU·GPU and SoC on an Orin NX).
+
+Memory starts folded so everything fits a small window; open it with one
+click and SysMo remembers. The Jetson also shows up in the Network tab of
+other SysMo computers on the network, with its GPU and temperatures.
+
+Install SysMo on the Jetson itself with the [installation](#installation)
+steps above; they work the same on its ARM processor. The first build takes
+a while there. `tools/install-nodes.sh` refuses a Jetson, since it would
+copy a build made for another kind of processor.
 
 ## DeepCool cooler and fans
 
@@ -384,6 +415,8 @@ SYSMO_DATA_DIR=build/src target/release/sysmo                        # run it
 | [`src/sections.rs`](src/sections.rs) | the five sections and their legends |
 | [`src/graph.rs`](src/graph.rs) | the GNOME System Monitor graph port |
 | [`src/engine/`](src/engine) | starts the engine, samples it over nng |
+| [`src/engine/jetson.rs`](src/engine/jetson.rs) | a Jetson's GPU, temperatures and power monitor, from sysfs |
+| [`src/jetson_panel.rs`](src/jetson_panel.rs) | the ring gauges shown on a Jetson |
 | [`src/dbus.rs`](src/dbus.rs) | publishes the gauge figures |
 | [`src/cooler.rs`](src/cooler.rs) | DeepCool cooler display over USB HID |
 | [`src/fans.rs`](src/fans.rs) | motherboard fan headers (hwmon PWM) |

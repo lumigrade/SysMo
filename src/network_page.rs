@@ -21,9 +21,9 @@ use crate::lan::{self, Activity, Report, Watcher};
 use crate::sections::set_tooltip;
 
 /// A temperature above this many °C sits in a yellow box...
-const WARM_ABOVE: f32 = 80.0;
+pub const WARM_ABOVE: f32 = 80.0;
 /// ...and above this one in a red box.
-const HOT_ABOVE: f32 = 86.0;
+pub const HOT_ABOVE: f32 = 86.0;
 
 /// One "who's there?" a minute finds new nodes.
 const DISCOVER_EVERY: Duration = Duration::from_secs(60);

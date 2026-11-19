@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use gtk::{gdk, prelude::*};
 
+use crate::engine::jetson::JetsonReadings;
 use crate::engine::{Connection, Cpu, Disk, Gpu, Memory, MemoryDevice};
 use crate::graph::{LoadGraph, Scale, Series};
 use crate::units;
@@ -28,6 +29,8 @@ pub const DISK_WRITE_COLOR: &str = "#e66100";
 /// and the GNOME palette's yellow for VRAM.
 pub const GPU_LOAD_COLOR: &str = "#00e676";
 pub const GPU_VRAM_COLOR: &str = "#f6d32d";
+/// A Jetson's power graph: the whole board, then its two main rails.
+pub const POWER_COLORS: [&str; 3] = ["#ff7800", "#c061cb", "#62a0ea"];
 /// Temperatures share the 0-100 axis (1 % = 1 °C) and are drawn as a dashed
 /// white curve, which stands out against every colour in the palette.
 pub const TEMPERATURE_COLOR: &str = "#ffffff";
@@ -446,30 +449,34 @@ impl NetworkSection {
     }
 
     pub fn update(&self, connections: &HashMap<String, Connection>) {
-        use magpie_types::network::ConnectionKind;
-
-        let (mut incoming, mut outgoing) = (0.0f64, 0.0f64);
-        for connection in connections.values() {
-            // Bridges and container/VM adapters carry traffic that the
-            // physical adapter already accounts for.
-            if matches!(
-                connection.kind(),
-                ConnectionKind::Bridge
-                    | ConnectionKind::Docker
-                    | ConnectionKind::Multipass
-                    | ConnectionKind::Virtual
-            ) {
-                continue;
-            }
-            incoming += connection.rx_rate_bytes_ps.max(0.0) as f64;
-            outgoing += connection.tx_rate_bytes_ps.max(0.0) as f64;
-        }
-
-        let (incoming, outgoing) = (incoming as u64, outgoing as u64);
+        let (incoming, outgoing) = network_rates(connections);
         self.section.graph.push_rates(incoming, outgoing);
         self.receiving.set_text(&units::rate(incoming));
         self.sending.set_text(&units::rate(outgoing));
     }
+}
+
+/// Bytes per second received and sent by the real network adapters.
+pub fn network_rates(connections: &HashMap<String, Connection>) -> (u64, u64) {
+    use magpie_types::network::ConnectionKind;
+
+    let (mut incoming, mut outgoing) = (0.0f64, 0.0f64);
+    for connection in connections.values() {
+        // Bridges and container/VM adapters carry traffic that the physical
+        // adapter already accounts for.
+        if matches!(
+            connection.kind(),
+            ConnectionKind::Bridge
+                | ConnectionKind::Docker
+                | ConnectionKind::Multipass
+                | ConnectionKind::Virtual
+        ) {
+            continue;
+        }
+        incoming += connection.rx_rate_bytes_ps.max(0.0) as f64;
+        outgoing += connection.tx_rate_bytes_ps.max(0.0) as f64;
+    }
+    (incoming as u64, outgoing as u64)
 }
 
 pub struct DiskSection {
@@ -576,6 +583,11 @@ impl GpuSection {
     }
 
     pub fn update(&self, gpu: &Gpu) {
+        // A GPU with no memory of its own (a Jetson's shares the main RAM)
+        // has no VRAM to show.
+        if let Some(item) = self.vram.parent() {
+            item.set_visible(gpu.total_memory.is_some());
+        }
         let load = gpu
             .utilization_percent
             .map(|percent| percent as f64 / 100.0)
@@ -615,5 +627,78 @@ impl GpuSection {
         self.temperature
             .set_text(&temperature_text(gpu.temperature_c));
         self.section.set_title(&Self::title(gpu));
+    }
+}
+
+/// A Jetson's power over time: the whole board, then its two main rails.
+pub struct PowerSection {
+    pub section: Section,
+    axis_watts: f64,
+    board: gtk::Label,
+    /// The power monitor's channel label and its legend value.
+    rails: Vec<(String, gtk::Label)>,
+}
+
+impl PowerSection {
+    pub fn new(
+        title: &str,
+        axis_watts: u32,
+        rail_labels: &[String],
+        expanded: bool,
+        text_scaling: f64,
+    ) -> Self {
+        let rail_labels: Vec<&String> = rail_labels.iter().take(2).collect();
+        let series: Vec<Series> = POWER_COLORS
+            .iter()
+            .take(1 + rail_labels.len())
+            .map(|color| Series::solid(rgba(color)))
+            .collect();
+        let graph = LoadGraph::new(Scale::Watts(axis_watts), series.clone(), text_scaling);
+        let section = Section::new("power", title, graph, expanded);
+        let board = section.add_legend_item(Some(series[0]), "Board", 0);
+        let rails = rail_labels
+            .iter()
+            .zip(&series[1..])
+            .map(|(label, series)| {
+                let value = section.add_legend_item(Some(*series), &rail_name(label), 0);
+                ((*label).clone(), value)
+            })
+            .collect();
+        Self {
+            section,
+            axis_watts: axis_watts as f64,
+            board,
+            rails,
+        }
+    }
+
+    pub fn update(&self, jetson: &JetsonReadings) {
+        let fraction = |watts: Option<f32>| watts.map_or(-1.0, |w| w as f64 / self.axis_watts);
+        let text = |watts: Option<f32>| {
+            watts.map_or_else(|| NOT_AVAILABLE.to_owned(), |w| format!("{w:.1} W"))
+        };
+        let mut fractions = vec![fraction(jetson.board_watts)];
+        self.board.set_text(&text(jetson.board_watts));
+        for (label, value) in &self.rails {
+            let watts = jetson
+                .rails
+                .iter()
+                .find(|(name, _)| name == label)
+                .map(|(_, watts)| *watts);
+            fractions.push(fraction(watts));
+            value.set_text(&text(watts));
+        }
+        self.section.graph.push_fractions(&fractions);
+    }
+}
+
+/// "CPU·GPU" for the power monitor's "VDD_CPU_GPU_CV", "SoC" for "VDD_SOC".
+pub fn rail_name(label: &str) -> String {
+    match label {
+        "VDD_CPU_GPU_CV" => "CPU·GPU".to_owned(),
+        "VDD_SOC" => "SoC".to_owned(),
+        "VDD_GPU_SOC" => "GPU·SoC".to_owned(),
+        "VDD_CPU_CV" => "CPU·CV".to_owned(),
+        other => other.trim_start_matches("VDD_").to_owned(),
     }
 }

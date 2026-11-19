@@ -19,6 +19,7 @@ mod engine;
 mod fans;
 mod graph;
 mod icons;
+mod jetson_panel;
 mod lan;
 mod network_page;
 mod sections;

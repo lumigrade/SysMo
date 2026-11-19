@@ -66,6 +66,8 @@ pub enum Scale {
     Percent,
     /// Auto-scaled bytes-per-second axis (network and disk graphs).
     Rate,
+    /// Fixed 0 to N watts axis (a Jetson's power graph).
+    Watts(u32),
 }
 
 struct CachedBackground {
@@ -113,6 +115,10 @@ impl State {
             Scale::Percent => {
                 let percent = 100.0 - index as f64 * 100.0 / num_bars as f64;
                 format!("{percent:.0} %")
+            }
+            Scale::Watts(max) => {
+                let watts = max as f64 - index as f64 * max as f64 / num_bars as f64;
+                format!("{watts:.0} W")
             }
             Scale::Rate => {
                 let max = self.max as f64;
