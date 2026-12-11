@@ -33,6 +33,9 @@ away, and rebuilds the one page worth having.
 * **DeepCool AK700 DIGITAL** (and coolers sharing its display protocol) —
   SysMo feeds the cooler's display and can hold each fan at its own fixed
   speed; see [DeepCool cooler and fans](#deepcool-cooler-and-fans)
+* **NVIDIA Jetson** (Orin and others running Ubuntu 24.04) — ring gauges for
+  the chip's temperature, the board's power, NVMe and network speed, the
+  built-in GPU and a power graph; see [NVIDIA Jetson](#nvidia-jetson)
 * **Network tab** — every SysMo on your local network with its live CPU and
   GPU load, green while it works and red while it idles; see
   [Network tab](#network-tab)
@@ -84,101 +87,94 @@ removed, and the licence reasoning.
 * **Ubuntu 24.04 or newer**, or any distribution with GTK 4.14 and
   libadwaita 1.5. Mission Center's own interface needs GTK 4.22; SysMo
   deliberately does not, so it builds on current Ubuntu.
+* **Or an NVIDIA Jetson with JetPack 7** (Ubuntu 24.04), such as an Orin NX:
+  SysMo recognises it by itself; see [NVIDIA Jetson](#nvidia-jetson).
 * **GNOME 45 or newer** for the top-bar gauges (tested on GNOME 46, X11 and
   Wayland). The window itself works on any desktop.
-* **Rust 1.90 or newer.** Ubuntu's `rustc` package is 1.75 and too old, so
-  install Rust with rustup as shown below.
-* An internet connection for the first build (it fetches NVTOP and the Rust
-  crates).
+* An internet connection for the first build (it fetches Rust, NVTOP and the
+  Rust crates).
 
 ## Installation
 
-These steps work on a freshly installed Ubuntu. Copy them one block at a
-time.
-
-### 1. Install the build dependencies
+Open a terminal and paste this one line, on an Ubuntu PC and on a Jetson
+alike:
 
 ```bash
-sudo apt update
-sudo apt install -y build-essential cmake curl desktop-file-utils git \
-    libadwaita-1-dev libdrm-dev libgbm-dev libudev-dev \
-    meson ninja-build patch pkg-config python3
+curl -fsSL https://raw.githubusercontent.com/lumigrade/SysMo/main/install.sh | bash
 ```
 
-### 2. Install Rust
+It asks for your password once (to install the build tools), then:
 
-```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-source "$HOME/.cargo/env"
-```
+1. checks that your system can run SysMo;
+2. installs the build tools with `apt`;
+3. installs Rust for your user if it is missing or too old (Ubuntu's own is
+   too old);
+4. downloads SysMo's source to `~/SysMo`, builds it and installs it for your
+   user. **The first build takes several minutes**, longer on a Jetson; later
+   ones take seconds;
+5. switches on the top-bar gauges and starts SysMo. From then on it starts
+   by itself at every login.
 
-### 3. Get the source
+**To update SysMo, run the same line again.** Run it as your normal user,
+not with `sudo`. To put the source somewhere else, or install another
+branch: `curl -fsSL …/install.sh | SYSMO_DIR=~/src/SysMo SYSMO_BRANCH=main bash`.
 
-The engine is a submodule, so clone recursively. A plain `git clone` will not
-build.
+**Top-bar gauges after the first install:** GNOME Shell only notices a new
+extension when it starts. On X11 press <kbd>Alt</kbd>+<kbd>F2</kbd>, type
+`r` and press Enter; on Wayland log out and back in. Updates do not need
+this.
 
-```bash
-git clone --recurse-submodules https://github.com/lumigrade/SysMo.git
-cd SysMo
-```
-
-Already cloned without submodules? Run `git submodule update --init --recursive`.
-
-### 4. Build and install
-
-```bash
-meson setup build --prefix="$HOME/.local" -Dbuildtype=release
-ninja -C build install
-```
-
-Everything is installed for your user only; no `sudo`, nothing outside your
-home directory:
+Everything is installed for your user only, nothing outside your home
+directory:
 
 | Path | What |
 |---|---|
+| `~/SysMo` | the source, used again for updates |
 | `~/.local/bin/sysmo` | the application |
 | `~/.local/bin/sysmo-magpie` | the sensor engine |
+| `~/.local/bin/sysmo-reporter` | the Network tab reporter for nodes without a desktop |
 | `~/.local/share/sysmo/hw.db` | hardware name database |
 | `~/.local/share/applications/` | app launcher entry |
 | `~/.local/share/glib-2.0/schemas/` | settings schema |
 | `~/.local/share/gnome-shell/extensions/sysmo-gauges@sysmo.org/` | the top-bar gauges |
 | `~/.config/autostart/` | starts SysMo at login |
 
-**The first build takes several minutes** — it compiles the engine and NVTOP
-from source. Later builds take seconds.
+If the `sysmo` command is not found, `~/.local/bin` is not on your `PATH`
+yet; log out and back in, since Ubuntu adds it at login when the directory
+exists. To stop SysMo starting at login, delete
+`~/.config/autostart/org.sysmo.SysMo.desktop`.
 
-### 5. Turn on the top-bar gauges
+### Installing by hand
 
-GNOME Shell only looks for new extensions when it starts, so restart it
-once and then enable the extension:
-
-* **On X11:** press <kbd>Alt</kbd>+<kbd>F2</kbd>, type `r`, press Enter.
-* **On Wayland:** log out and log back in.
+What `install.sh` does, one block at a time:
 
 ```bash
+# 1. Build tools
+sudo apt update
+sudo apt install -y build-essential cmake curl desktop-file-utils git \
+    libadwaita-1-dev libdrm-dev libgbm-dev libgtk-4-dev libudev-dev \
+    meson ninja-build patch pkg-config python3
+
+# 2. Rust 1.90 or newer
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+source "$HOME/.cargo/env"
+
+# 3. The source; the engine is a submodule, so clone recursively
+git clone --recurse-submodules https://github.com/lumigrade/SysMo.git
+cd SysMo
+
+# 4. Build and install
+meson setup build --prefix="$HOME/.local" -Dbuildtype=release
+ninja -C build install
+
+# 5. Top-bar gauges (after restarting GNOME Shell as above), then start it
 gnome-extensions enable sysmo-gauges@sysmo.org
+sysmo &
 ```
 
-Check it worked:
-
-```bash
-gnome-extensions info sysmo-gauges@sysmo.org
-```
-
-It should say `State: ACTIVE`. The gauges appear as soon as SysMo is running.
-
-### 6. Start it
-
-```bash
-sysmo
-```
-
-or launch **SysMo** from the app grid. From the next login it starts on its
-own. To stop that, either pass `-Dautostart=false` when configuring the build
-or delete `~/.config/autostart/org.sysmo.SysMo.desktop`.
-
-If the `sysmo` command is not found, `~/.local/bin` is not on your `PATH`;
-log out and back in, since Ubuntu adds it at login when the directory exists.
+Already cloned without submodules? Run `git submodule update --init
+--recursive`. Pass `-Dautostart=false` to `meson setup` to keep SysMo from
+starting at login.
 
 ## Using it
 
@@ -195,19 +191,27 @@ log out and back in, since Ubuntu adds it at login when the directory exists.
 ## Network tab
 
 The title bar switches between **This PC** (everything above) and
-**Network**: a list of every computer on your local network that runs
-SysMo, with its CPU and GPU load updated every second.
+**Network**: every computer on your local network that runs SysMo, as slim
+rows in two columns, updated every second. A row shows the computer's
+number (the last part of its IP address, such as `.223`), then a blue CPU
+badge and a yellow GPU badge, each followed by load (in %) | temperature.
+Computers with several GPUs show their average. A temperature above 80 °C
+sits in a yellow box, above 86 °C in a red one. Hover a row for the
+computer's name and full address; this PC has a white outline.
 
 <p>
   <img src="screenshots/this-pc.png" alt="The This PC tab: CPU, memory, network, disk and two GPUs" width="45%">
   <img src="screenshots/network-tab.png" alt="The Network tab: twelve nodes, all working" width="45%">
 </p>
 
-* **Green, Working** — its CPU or its GPU has averaged 10 % or more over the
-  last 30 seconds.
-* **Red, Idle** — both have stayed under 10 % for 30 seconds.
-* **Grey, No reply** — nothing heard for 5 seconds. After 60 seconds of
-  silence the node is removed from the list.
+* **Green** (working) — its CPU or its GPU has averaged 10 % or more over
+  the last 30 seconds.
+* **Red** (idle) — both have stayed under 10 % for 30 seconds.
+* **Dimmed** (not replying) — nothing heard for 5 seconds. After 60 seconds
+  of silence the node is removed from the list.
+
+A computer whose SysMo or node reporter predates temperatures shows `–` for
+them until it is updated (for nodes, rerun `tools/install-nodes.sh`).
 
 New nodes show up within a minute, or at once with the ↻ button. Each node
 needs SysMo installed and running (it starts at login, and keeps reporting
@@ -249,7 +253,8 @@ Use `user@address` when the node's user name differs. For each node it:
 
 1. logs in with this computer's SSH key (set one up with
    `ssh-copy-id user@address` if `ssh address` asks for a password);
-2. checks the node runs the same Ubuntu release as this computer;
+2. checks the node runs the same Ubuntu release, on the same kind of
+   processor, as this computer;
 3. copies the reporter and engine to `~/.local` on the node;
 4. adds a line to the node's crontab that starts the reporter at boot and
    restarts it if it ever stops, then starts it now.
@@ -264,6 +269,40 @@ again to update the nodes after updating SysMo. To take it off:
 ```bash
 tools/install-nodes.sh --remove 192.168.1.227
 ```
+
+An address range may include computers with the SysMo desktop app. Where the
+app already reports (it holds the Network tab's UDP port), the computer is
+skipped, and a node reporter found there anyway is taken off. Where it does
+not (the app is stopped, or too old to report), the node reporter goes on as
+usual and the app is left alone. The engine files a desktop app shares are
+never deleted, with or without `--remove`.
+
+## NVIDIA Jetson
+
+On a Jetson (tested on an Orin NX 16GB with Ubuntu 24.04, JetPack 7), SysMo
+reads the board's own sensors and adds:
+
+* **Four ring gauges** at the top:
+  * **Chip** — the hottest point inside the chip (its junction temperature),
+    green, then yellow above 80 °C and red above 86 °C;
+  * **Board** — the power the whole module draws, out of 40 W (80 W on an
+    AGX);
+  * **NVMe** and **Network** — an outer ring for reading or receiving and an
+    inner one for writing or sending, each filled against the busiest second
+    of the last minute. The middle shows the busier direction's speed.
+* **GPU** — the built-in GPU's load and temperature. It shares the main
+  memory, so there is no VRAM figure.
+* **Power** — a graph in watts of the whole board and its two main rails
+  (CPU·GPU and SoC on an Orin NX).
+
+Memory starts folded so everything fits a small window; open it with one
+click and SysMo remembers. The Jetson also shows up in the Network tab of
+other SysMo computers on the network, with its GPU and temperatures.
+
+Install SysMo on the Jetson itself with the [installation](#installation)
+steps above; they work the same on its ARM processor. The first build takes
+a while there. `tools/install-nodes.sh` refuses a Jetson, since it would
+copy a build made for another kind of processor.
 
 ## DeepCool cooler and fans
 
@@ -334,7 +373,8 @@ gnome-extensions disable sysmo-gauges@sysmo.org
 
 ## Troubleshooting
 
-**The gauges are not in the top bar.** Restart GNOME Shell (step 5) and
+**The gauges are not in the top bar.** Restart GNOME Shell (see
+[Installation](#installation)) and
 confirm `gnome-extensions info sysmo-gauges@sysmo.org` says `ACTIVE`. Errors
 show up in `journalctl --user -u org.gnome.Shell@x11.service -f`.
 
@@ -369,6 +409,8 @@ SYSMO_DATA_DIR=build/src target/release/sysmo                        # run it
 | [`src/sections.rs`](src/sections.rs) | the five sections and their legends |
 | [`src/graph.rs`](src/graph.rs) | the GNOME System Monitor graph port |
 | [`src/engine/`](src/engine) | starts the engine, samples it over nng |
+| [`src/engine/jetson.rs`](src/engine/jetson.rs) | a Jetson's GPU, temperatures and power monitor, from sysfs |
+| [`src/jetson_panel.rs`](src/jetson_panel.rs) | the ring gauges shown on a Jetson |
 | [`src/dbus.rs`](src/dbus.rs) | publishes the gauge figures |
 | [`src/cooler.rs`](src/cooler.rs) | DeepCool cooler display over USB HID |
 | [`src/fans.rs`](src/fans.rs) | motherboard fan headers (hwmon PWM) |

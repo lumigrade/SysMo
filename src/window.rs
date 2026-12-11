@@ -16,12 +16,15 @@ use gtk::glib::g_warning;
 use crate::config;
 use crate::cooler_panel::CoolerPanel;
 use crate::dbus::{GaugeExport, GaugeState};
+use crate::engine::jetson::{self, JetsonReadings};
 use crate::engine::{Engine, Gpu, Readings};
 use crate::graph::{LoadGraph, FRAMES_PER_UNIT, UPDATE_INTERVAL_MS};
+use crate::jetson_panel::JetsonGauges;
 use crate::lan;
 use crate::network_page::NetworkPage;
 use crate::sections::{
     clean_cpu_name, CpuSection, DiskSection, GpuSection, MemorySection, NetworkSection,
+    PowerSection,
 };
 use crate::units;
 
@@ -48,6 +51,8 @@ struct Inner {
     network: NetworkSection,
     disk: DiskSection,
     gpus: RefCell<Vec<GpuSection>>,
+    /// On a Jetson: the ring gauges on top and the Power section.
+    jetson: RefCell<Option<(JetsonGauges, PowerSection)>>,
     graphs: RefCell<Vec<LoadGraph>>,
     engine: RefCell<Option<Engine>>,
     gauges: Option<GaugeExport>,
@@ -194,6 +199,7 @@ impl SysmoWindow {
             network,
             disk,
             gpus: RefCell::new(Vec::new()),
+            jetson: RefCell::new(None),
             graphs: RefCell::new(graphs),
             engine: RefCell::new(Some(engine)),
             gauges,
@@ -321,9 +327,11 @@ impl Inner {
         self.network.update(&readings.connections);
         self.disk.update(&readings.disks);
         self.sync_gpus(&readings.gpus);
+        if let Some(jetson) = &readings.jetson {
+            self.show_jetson(jetson, readings);
+        }
         if let Some(reporter) = &self.reporter {
-            let load = crate::engine::node_load(readings);
-            reporter.update(load.cpu, load.gpu, load.gpus);
+            reporter.update(crate::engine::node_load(readings));
         }
         if let Some(gauges) = &self.gauges {
             gauges.publish(Self::gauge_state(readings));
@@ -450,6 +458,50 @@ impl Inner {
         }
     }
 
+    /// The Jetson's ring gauges (top) and Power section (bottom), made on its
+    /// first reading.
+    fn show_jetson(&self, jetson: &JetsonReadings, readings: &Readings) {
+        if self.jetson.borrow().is_none() {
+            // An AGX can draw 60 W; the others stay under 40 W.
+            let axis_watts = if jetson.model.contains("AGX") { 80 } else { 40 };
+            let gauges = JetsonGauges::new(axis_watts);
+            self.sections_box.prepend(&gauges.widget);
+
+            let title = format!(
+                "Power · {} {}",
+                jetson::short_model(&jetson.model),
+                memory_size(readings.memory.mem_total)
+            );
+            let rails: Vec<String> = jetson
+                .rails
+                .iter()
+                .map(|(label, _)| label.clone())
+                .collect();
+            let states = self.section_states.borrow().clone();
+            let power = PowerSection::new(
+                title.trim(),
+                axis_watts,
+                &rails,
+                states.get("power").copied().unwrap_or(true),
+                self.text_scaling,
+            );
+            self.sections_box.append(&power.section.expander);
+            self.track_expander("power", &power.section.expander);
+            self.graphs.borrow_mut().push(power.section.graph.clone());
+
+            // So everything fits a 455 × 812 window: Memory starts folded,
+            // until the user opens it (that choice is remembered).
+            if !states.contains_key("memory") {
+                self.memory.section.expander.set_expanded(false);
+            }
+            *self.jetson.borrow_mut() = Some((gauges, power));
+        }
+        if let Some((gauges, power)) = self.jetson.borrow().as_ref() {
+            gauges.update(jetson, &readings.disks, &readings.connections);
+            power.update(jetson);
+        }
+    }
+
     fn track_expander(&self, id: &str, expander: &gtk::Expander) {
         let inner = self.weak_self.clone();
         let id = id.to_owned();
@@ -496,6 +548,15 @@ impl Inner {
             }
         }
     }
+}
+
+/// "16GB" for 15.3 GiB of RAM: the size a board is sold as.
+fn memory_size(bytes: u64) -> String {
+    let gib = bytes as f64 / (1u64 << 30) as f64;
+    if gib < 1.0 {
+        return String::new();
+    }
+    format!("{:.0}GB", 2f64.powf(gib.log2().ceil()))
 }
 
 /// Mean of the readings that are present; `None` when there are none.
