@@ -87,101 +87,94 @@ removed, and the licence reasoning.
 * **Ubuntu 24.04 or newer**, or any distribution with GTK 4.14 and
   libadwaita 1.5. Mission Center's own interface needs GTK 4.22; SysMo
   deliberately does not, so it builds on current Ubuntu.
+* **Or an NVIDIA Jetson with JetPack 7** (Ubuntu 24.04), such as an Orin NX:
+  SysMo recognises it by itself; see [NVIDIA Jetson](#nvidia-jetson).
 * **GNOME 45 or newer** for the top-bar gauges (tested on GNOME 46, X11 and
   Wayland). The window itself works on any desktop.
-* **Rust 1.90 or newer.** Ubuntu's `rustc` package is 1.75 and too old, so
-  install Rust with rustup as shown below.
-* An internet connection for the first build (it fetches NVTOP and the Rust
-  crates).
+* An internet connection for the first build (it fetches Rust, NVTOP and the
+  Rust crates).
 
 ## Installation
 
-These steps work on a freshly installed Ubuntu. Copy them one block at a
-time.
-
-### 1. Install the build dependencies
+Open a terminal and paste this one line, on an Ubuntu PC and on a Jetson
+alike:
 
 ```bash
-sudo apt update
-sudo apt install -y build-essential cmake curl desktop-file-utils git \
-    libadwaita-1-dev libdrm-dev libgbm-dev libudev-dev \
-    meson ninja-build patch pkg-config python3
+curl -fsSL https://raw.githubusercontent.com/lumigrade/SysMo/main/install.sh | bash
 ```
 
-### 2. Install Rust
+It asks for your password once (to install the build tools), then:
 
-```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-source "$HOME/.cargo/env"
-```
+1. checks that your system can run SysMo;
+2. installs the build tools with `apt`;
+3. installs Rust for your user if it is missing or too old (Ubuntu's own is
+   too old);
+4. downloads SysMo's source to `~/SysMo`, builds it and installs it for your
+   user. **The first build takes several minutes**, longer on a Jetson; later
+   ones take seconds;
+5. switches on the top-bar gauges and starts SysMo. From then on it starts
+   by itself at every login.
 
-### 3. Get the source
+**To update SysMo, run the same line again.** Run it as your normal user,
+not with `sudo`. To put the source somewhere else, or install another
+branch: `curl -fsSL …/install.sh | SYSMO_DIR=~/src/SysMo SYSMO_BRANCH=main bash`.
 
-The engine is a submodule, so clone recursively. A plain `git clone` will not
-build.
+**Top-bar gauges after the first install:** GNOME Shell only notices a new
+extension when it starts. On X11 press <kbd>Alt</kbd>+<kbd>F2</kbd>, type
+`r` and press Enter; on Wayland log out and back in. Updates do not need
+this.
 
-```bash
-git clone --recurse-submodules https://github.com/lumigrade/SysMo.git
-cd SysMo
-```
-
-Already cloned without submodules? Run `git submodule update --init --recursive`.
-
-### 4. Build and install
-
-```bash
-meson setup build --prefix="$HOME/.local" -Dbuildtype=release
-ninja -C build install
-```
-
-Everything is installed for your user only; no `sudo`, nothing outside your
-home directory:
+Everything is installed for your user only, nothing outside your home
+directory:
 
 | Path | What |
 |---|---|
+| `~/SysMo` | the source, used again for updates |
 | `~/.local/bin/sysmo` | the application |
 | `~/.local/bin/sysmo-magpie` | the sensor engine |
+| `~/.local/bin/sysmo-reporter` | the Network tab reporter for nodes without a desktop |
 | `~/.local/share/sysmo/hw.db` | hardware name database |
 | `~/.local/share/applications/` | app launcher entry |
 | `~/.local/share/glib-2.0/schemas/` | settings schema |
 | `~/.local/share/gnome-shell/extensions/sysmo-gauges@sysmo.org/` | the top-bar gauges |
 | `~/.config/autostart/` | starts SysMo at login |
 
-**The first build takes several minutes** — it compiles the engine and NVTOP
-from source. Later builds take seconds.
+If the `sysmo` command is not found, `~/.local/bin` is not on your `PATH`
+yet; log out and back in, since Ubuntu adds it at login when the directory
+exists. To stop SysMo starting at login, delete
+`~/.config/autostart/org.sysmo.SysMo.desktop`.
 
-### 5. Turn on the top-bar gauges
+### Installing by hand
 
-GNOME Shell only looks for new extensions when it starts, so restart it
-once and then enable the extension:
-
-* **On X11:** press <kbd>Alt</kbd>+<kbd>F2</kbd>, type `r`, press Enter.
-* **On Wayland:** log out and log back in.
+What `install.sh` does, one block at a time:
 
 ```bash
+# 1. Build tools
+sudo apt update
+sudo apt install -y build-essential cmake curl desktop-file-utils git \
+    libadwaita-1-dev libdrm-dev libgbm-dev libgtk-4-dev libudev-dev \
+    meson ninja-build patch pkg-config python3
+
+# 2. Rust 1.90 or newer
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+source "$HOME/.cargo/env"
+
+# 3. The source; the engine is a submodule, so clone recursively
+git clone --recurse-submodules https://github.com/lumigrade/SysMo.git
+cd SysMo
+
+# 4. Build and install
+meson setup build --prefix="$HOME/.local" -Dbuildtype=release
+ninja -C build install
+
+# 5. Top-bar gauges (after restarting GNOME Shell as above), then start it
 gnome-extensions enable sysmo-gauges@sysmo.org
+sysmo &
 ```
 
-Check it worked:
-
-```bash
-gnome-extensions info sysmo-gauges@sysmo.org
-```
-
-It should say `State: ACTIVE`. The gauges appear as soon as SysMo is running.
-
-### 6. Start it
-
-```bash
-sysmo
-```
-
-or launch **SysMo** from the app grid. From the next login it starts on its
-own. To stop that, either pass `-Dautostart=false` when configuring the build
-or delete `~/.config/autostart/org.sysmo.SysMo.desktop`.
-
-If the `sysmo` command is not found, `~/.local/bin` is not on your `PATH`;
-log out and back in, since Ubuntu adds it at login when the directory exists.
+Already cloned without submodules? Run `git submodule update --init
+--recursive`. Pass `-Dautostart=false` to `meson setup` to keep SysMo from
+starting at login.
 
 ## Using it
 
@@ -380,7 +373,8 @@ gnome-extensions disable sysmo-gauges@sysmo.org
 
 ## Troubleshooting
 
-**The gauges are not in the top bar.** Restart GNOME Shell (step 5) and
+**The gauges are not in the top bar.** Restart GNOME Shell (see
+[Installation](#installation)) and
 confirm `gnome-extensions info sysmo-gauges@sysmo.org` says `ACTIVE`. Errors
 show up in `journalctl --user -u org.gnome.Shell@x11.service -f`.
 
