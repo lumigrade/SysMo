@@ -19,9 +19,9 @@ use crate::dbus::{GaugeExport, GaugeState};
 use crate::engine::jetson::{self, JetsonReadings};
 use crate::engine::{Engine, Gpu, Readings};
 use crate::graph::{LoadGraph, FRAMES_PER_UNIT, UPDATE_INTERVAL_MS};
-use crate::jetson_panel::JetsonGauges;
 use crate::lan;
 use crate::network_page::NetworkPage;
+use crate::ring_gauges::RingGauges;
 use crate::sections::{
     clean_cpu_name, CpuSection, DiskSection, GpuSection, MemorySection, NetworkSection,
     PowerSection,
@@ -51,8 +51,9 @@ struct Inner {
     network: NetworkSection,
     disk: DiskSection,
     gpus: RefCell<Vec<GpuSection>>,
-    /// On a Jetson: the ring gauges on top and the Power section.
-    jetson: RefCell<Option<(JetsonGauges, PowerSection)>>,
+    /// The ring gauges on top, and on a Jetson the Power section.
+    ring_gauges: RefCell<Option<RingGauges>>,
+    jetson_power: RefCell<Option<PowerSection>>,
     graphs: RefCell<Vec<LoadGraph>>,
     engine: RefCell<Option<Engine>>,
     gauges: Option<GaugeExport>,
@@ -199,7 +200,8 @@ impl SysmoWindow {
             network,
             disk,
             gpus: RefCell::new(Vec::new()),
-            jetson: RefCell::new(None),
+            ring_gauges: RefCell::new(None),
+            jetson_power: RefCell::new(None),
             graphs: RefCell::new(graphs),
             engine: RefCell::new(Some(engine)),
             gauges,
@@ -327,6 +329,7 @@ impl Inner {
         self.network.update(&readings.connections);
         self.disk.update(&readings.disks);
         self.sync_gpus(&readings.gpus);
+        self.show_ring_gauges(readings);
         if let Some(jetson) = &readings.jetson {
             self.show_jetson(jetson, readings);
         }
@@ -458,15 +461,26 @@ impl Inner {
         }
     }
 
-    /// The Jetson's ring gauges (top) and Power section (bottom), made on its
-    /// first reading.
-    fn show_jetson(&self, jetson: &JetsonReadings, readings: &Readings) {
-        if self.jetson.borrow().is_none() {
-            // An AGX can draw 60 W; the others stay under 40 W.
-            let axis_watts = if jetson.model.contains("AGX") { 80 } else { 40 };
-            let gauges = JetsonGauges::new(axis_watts);
+    /// The ring gauges above the sections, made on the first reading: a
+    /// Jetson's or a PC's.
+    fn show_ring_gauges(&self, readings: &Readings) {
+        if self.ring_gauges.borrow().is_none() {
+            let gauges = match &readings.jetson {
+                Some(jetson) => RingGauges::jetson(jetson_axis_watts(jetson)),
+                None => RingGauges::pc(),
+            };
             self.sections_box.prepend(&gauges.widget);
+            *self.ring_gauges.borrow_mut() = Some(gauges);
+        }
+        if let Some(gauges) = self.ring_gauges.borrow().as_ref() {
+            gauges.update(readings);
+        }
+    }
 
+    /// The Jetson's Power section (bottom), made on its first reading.
+    fn show_jetson(&self, jetson: &JetsonReadings, readings: &Readings) {
+        if self.jetson_power.borrow().is_none() {
+            let axis_watts = jetson_axis_watts(jetson);
             let title = format!(
                 "Power · {} {}",
                 jetson::short_model(&jetson.model),
@@ -494,10 +508,9 @@ impl Inner {
             if !states.contains_key("memory") {
                 self.memory.section.expander.set_expanded(false);
             }
-            *self.jetson.borrow_mut() = Some((gauges, power));
+            *self.jetson_power.borrow_mut() = Some(power);
         }
-        if let Some((gauges, power)) = self.jetson.borrow().as_ref() {
-            gauges.update(jetson, &readings.disks, &readings.connections);
+        if let Some(power) = self.jetson_power.borrow().as_ref() {
             power.update(jetson);
         }
     }
@@ -547,6 +560,16 @@ impl Inner {
                 let _ = settings.set_int(KEY_WINDOW_HEIGHT, height);
             }
         }
+    }
+}
+
+/// Full scale of a Jetson's power gauge and graph: an AGX can draw 60 W, the
+/// others stay under 40 W.
+fn jetson_axis_watts(jetson: &JetsonReadings) -> u32 {
+    if jetson.model.contains("AGX") {
+        80
+    } else {
+        40
     }
 }
 

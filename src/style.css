@@ -150,20 +150,20 @@ scrolledwindow > viewport > * {
     font-variant-numeric: tabular-nums;
 }
 
-/* SysMo on a Jetson: four ring gauges above the sections. */
-.jetson-tile {
+/* Four ring gauges above the sections. */
+.ring-tile {
     border-radius: 8px;
     padding: 6px 4px 4px 4px;
     background-color: alpha(#ffffff, 0.07);
 }
 
-.jetson-gauge-value {
+.ring-gauge-value {
     font-weight: 800;
     font-size: 0.92em;
     font-feature-settings: "tnum";
 }
 
-.jetson-gauge-name {
+.ring-gauge-name {
     font-size: 0.82em;
     color: alpha(#ffffff, 0.72);
 }

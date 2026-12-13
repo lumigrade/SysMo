@@ -17,6 +17,14 @@ away, and rebuilds the one page worth having.
 
 ## What you get
 
+* **Four ring gauges** at the top of the window:
+  * **Temp** — the hotter of the CPU and the GPU (the name below the ring
+    says which), green, then yellow above 80 °C and red above 86 °C;
+  * **GPU power** — what the graphics card draws, out of its power limit. A
+    PC has no sensor for the whole computer, so this is the GPU alone;
+  * **Disk** and **Network** — an outer ring for reading or receiving and an
+    inner one for writing or sending, each filled against the busiest second
+    of the last minute. The middle shows the busier direction's speed.
 * **CPU** — one curve per core in System Monitor's colours, plus the package
   temperature as a dashed white curve on the same graph (1 % = 1 °C)
 * **Memory and swap**
@@ -33,8 +41,8 @@ away, and rebuilds the one page worth having.
 * **DeepCool AK700 DIGITAL** (and coolers sharing its display protocol) —
   SysMo feeds the cooler's display and can hold each fan at its own fixed
   speed; see [DeepCool cooler and fans](#deepcool-cooler-and-fans)
-* **NVIDIA Jetson** (Orin and others running Ubuntu 24.04) — ring gauges for
-  the chip's temperature, the board's power, NVMe and network speed, the
+* **NVIDIA Jetson** (Orin and others running Ubuntu 24.04) — the gauges show
+  the chip's temperature, the whole board's power and NVMe speed; plus the
   built-in GPU and a power graph; see [NVIDIA Jetson](#nvidia-jetson)
 * **Network tab** — every SysMo on your local network with its live CPU and
   GPU load, green while it works and red while it idles; see
@@ -280,16 +288,14 @@ never deleted, with or without `--remove`.
 ## NVIDIA Jetson
 
 On a Jetson (tested on an Orin NX 16GB with Ubuntu 24.04, JetPack 7), SysMo
-reads the board's own sensors and adds:
+reads the board's own sensors:
 
-* **Four ring gauges** at the top:
+* **The four ring gauges** change to:
   * **Chip** — the hottest point inside the chip (its junction temperature),
     green, then yellow above 80 °C and red above 86 °C;
   * **Board** — the power the whole module draws, out of 40 W (80 W on an
     AGX);
-  * **NVMe** and **Network** — an outer ring for reading or receiving and an
-    inner one for writing or sending, each filled against the busiest second
-    of the last minute. The middle shows the busier direction's speed.
+  * **NVMe** — the NVMe drives only; **Network** as on a PC.
 * **GPU** — the built-in GPU's load and temperature. It shares the main
   memory, so there is no VRAM figure.
 * **Power** — a graph in watts of the whole board and its two main rails
@@ -410,7 +416,7 @@ SYSMO_DATA_DIR=build/src target/release/sysmo                        # run it
 | [`src/graph.rs`](src/graph.rs) | the GNOME System Monitor graph port |
 | [`src/engine/`](src/engine) | starts the engine, samples it over nng |
 | [`src/engine/jetson.rs`](src/engine/jetson.rs) | a Jetson's GPU, temperatures and power monitor, from sysfs |
-| [`src/jetson_panel.rs`](src/jetson_panel.rs) | the ring gauges shown on a Jetson |
+| [`src/ring_gauges.rs`](src/ring_gauges.rs) | the four ring gauges at the top of the window |
 | [`src/dbus.rs`](src/dbus.rs) | publishes the gauge figures |
 | [`src/cooler.rs`](src/cooler.rs) | DeepCool cooler display over USB HID |
 | [`src/fans.rs`](src/fans.rs) | motherboard fan headers (hwmon PWM) |
